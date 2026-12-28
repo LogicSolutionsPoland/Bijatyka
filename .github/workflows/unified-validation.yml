@@ -13,7 +13,7 @@ jobs:
       matrix:
         mode: [headless, compatibility, android]
     env:
-      CANDIDATE: 97fd7f71638aebafc877398e5172f6f7bece4f85
+      CANDIDATE: 0209a405c998cffa0654b832098218f561216769
       BASE: 5bcaab54d3f66e81bffc7841734d7fd9153b748a
       MODE: ${{ matrix.mode }}
     steps:
@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          test "$(git rev-parse HEAD^{tree})" = 4e551d69945cb5e94d54a6261ad06f0f2e7c2d96
+          test "$(git rev-parse HEAD^{tree})" = f4aa4cbd834f41f61e7819a433a68af26fed136d
           for sha in "$BASE" 0259df400472bc7cc9feee3b5d710e6d6082f69c b16ffd4255cd1a500d1f564c5c1444cf19614709 a53d3732e698ca7a5e09ea9b272c22dffdc0fbf2; do
             git merge-base --is-ancestor "$sha" HEAD
           done
@@ -83,34 +83,29 @@ jobs:
             mkdir -p "$BIJATYKA_CAPTURE_DIR"
             timeout 360 "${args[@]}" > "$log" 2>&1 || rc=$?
             echo "RESULT $revision $test exit=$rc"
-            grep -E 'PASS:|FAIL:|ERROR:|VISIBILITY_CPU_SAMPLE|RENDERED_DESKTOP_ENVIRONMENT_SAMPLE' "$log" || true
+            grep -E 'PASS:|FAIL:|ERROR:|LANDING_COUNTS|STEP5_GRAB_ADMISSION|VISIBILITY_CPU_SAMPLE|RENDERED_DESKTOP_ENVIRONMENT_SAMPLE' "$log" || true
             grep -E '^(ERROR:|SCRIPT ERROR:|FAIL:)' "$log" > "$log.errors" || true
             [[ $rc == 0 && ! -s "$log.errors" ]] && grep -q "$marker" "$log"
           }
           passed=0
-          matched=0
           failed=0
           for test in "${cases[@]}"; do
-            if run_case candidate "$test"; then
+            trials=1
+            if [[ "$test" == stage6_integrated_headless_test ]]; then trials=3; fi
+            ok=1
+            for ((i=1; i<=trials; i++)); do
+              if ! run_case candidate "$test"; then ok=0; fi
+              if (( trials > 1 )); then cp "/temp/logs/candidate-$test.log" "/temp/logs/$test-$i.log"; fi
+            done
+            if (( ok )); then
               echo "PASS_UNIFIED $test"
               passed=$((passed + 1))
-              continue
-            fi
-            if [[ ! -d /temp/base ]]; then
-              mkdir -p /temp/base
-              git archive "$BASE" game | tar -xf - -C /temp/base
-              timeout 300 godot --headless --editor --path /temp/base/game --import --quit > /temp/logs/base-import.log 2>&1
-              if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR: Failed to load' /temp/logs/base-import.log; then exit 1; fi
-            fi
-            if ! run_case base "$test" && [[ -s "/temp/logs/candidate-$test.log.errors" ]] && diff -u "/temp/logs/base-$test.log.errors" "/temp/logs/candidate-$test.log.errors"; then
-              echo "::warning::MATCHED_BASELINE_FAILURE $test"
-              matched=$((matched + 1))
             else
               echo "::error::UNRESOLVED $test"
               failed=$((failed + 1))
             fi
           done
-          echo "SUMMARY $MODE passed=$passed same_failures=$matched unresolved=$failed"
+          echo "SUMMARY $MODE passed=$passed unresolved=$failed"
           test "$failed" -eq 0
       - name: Export ARM64 debug build and inspect gameplay assets, ABI and signature
         if: matrix.mode == 'android'
