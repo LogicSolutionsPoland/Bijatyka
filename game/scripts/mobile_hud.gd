@@ -11,7 +11,7 @@ const AURA_LABELS := {
 # L1 / LB and R1 / RB punch. L2 / LT quick-casts the first unlocked spell;
 # R2 / RT quick-casts the second, falling back to the first. B casts the
 # selected spell, while Y triggers the unlocked Fire-school Blast.
-const CONTROL_HINT_TEXT := "A / CROSS: JUMP  •  X / SQUARE: FORWARD JUMP\nR3 x3: GRAB ESCAPE  •  L1 / LB + R1 / RB: PUNCH\nL2 / LT: FIRST SPELL  •  R2 / RT / K: SECOND SPELL*\nB / CIRCLE / L: SELECTED SPELL  •  Y / TRIANGLE: BLAST\n*R2 / RT / K uses the first spell until a second is unlocked."
+const CONTROL_HINT_TEXT := "A / CROSS: JUMP  •  X / SQUARE: FORWARD JUMP\nR3 x3: GRAB ESCAPE  •  L1 / LB + R1 / RB: PUNCH  •  VIEW + LB/RB: KICK\nL2 / LT: FIRST SPELL  •  R2 / RT / K: SECOND SPELL*\nB / CIRCLE / L: SELECTED SPELL  •  Y / TRIANGLE: BLAST\n*R2 / RT / K uses the first spell until a second is unlocked."
 const GAMEPAD_ACTIONS := {
 	&"pad_jump": "jump", &"pad_jump_forward": "jump_forward", &"pad_cast_spell": "cast_spell",
 	&"pad_escape_limb_grab": "escape_limb_grab",
@@ -265,6 +265,14 @@ func _update_trigger_action(input_action: StringName, rest_values: Dictionary, d
 		_set_gamepad_action(input_action, device, false)
 
 func _handle_gamepad_button(event: InputEventJoypadButton) -> void:
+	if event.button_index == JOY_BUTTON_BACK:
+		var key := "%d:kick_modifier" % event.device
+		if event.pressed and not get_tree().paused and _selection_panel == null:
+			_held_gamepad_actions[key] = {"action": "modifier", "blocked": false}
+		else:
+			_held_gamepad_actions.erase(key)
+		get_viewport().set_input_as_handled()
+		return
 	if _selection_panel != null:
 		for input_action: StringName in GAMEPAD_ACTIONS:
 			if not event.is_action(input_action):
@@ -307,6 +315,9 @@ func _set_gamepad_action(input_action: StringName, device: int, pressed: bool) -
 		if not _held_gamepad_actions.has(key):
 			var blocked := get_tree().paused or _selection_panel != null
 			var action: String = GAMEPAD_ACTIONS[input_action]
+			# Sample the modifier on the edge. A held kick never repeats.
+			if action.begins_with("punch_") and not _held_gamepad_actions.get("%d:kick_modifier" % device, {}).get("blocked", true):
+				action = action.replace("punch_", "kick_")
 			_held_gamepad_actions[key] = {"action": action, "timer": MELEE_HOLD_REPEAT_INTERVAL, "blocked": blocked}
 			if not blocked:
 				_emit_action(action)

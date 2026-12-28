@@ -1247,6 +1247,14 @@ func end_player_grapple(owner: FoundationPlayer) -> void:
 	_player_grapple_owner = null
 	_player_grapple_time = 0.0
 
+func receive_melee_hit(damage: int, direction: Vector3, kick: bool, finisher: bool) -> int:
+	var dealt := receive_hit(damage, direction)
+	if dealt > 0 and hp > 0 and not is_boss:
+		# Short recoil keeps a jab target within reach of the next strike.
+		state_time = 0.40 if finisher else (0.34 if kick else 0.26)
+		knockback = direction * (5.0 if finisher else (4.2 if kick else 2.6))
+	return dealt
+
 func receive_hit(damage: int, hit_direction: Vector3 = Vector3.ZERO, is_jump_hit: bool = false) -> int:
 	if hp <= 0 or damage <= 0 or _death_started:
 		return 0

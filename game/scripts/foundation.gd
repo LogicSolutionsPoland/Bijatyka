@@ -163,6 +163,7 @@ func _ready() -> void:
 	player.position = PLAYER_BASE_POSITION
 	player.safe_base_position = PLAYER_BASE_POSITION
 	add_child(player)
+	player.attack_connected.connect(_on_melee_contact)
 	player.respawned.connect(_on_player_respawned)
 	combat_fx_pool = COMBAT_FX_POOL.new() as FoundationCombatFxPool
 	combat_fx_pool.name = "CombatEffectPool"
@@ -989,10 +990,23 @@ func _interact_with_starting_elevator() -> bool:
 		return false
 	return starting_tower.elevator.interact(player)
 
+var _impact_tween: Tween
+
+func _on_melee_contact(kind: String, _target: Node) -> void:
+	if not is_instance_valid(camera):
+		return
+	if is_instance_valid(_impact_tween):
+		_impact_tween.kill()
+	camera.v_offset = 0.025 if kind == "kick" else 0.014
+	_impact_tween = create_tween()
+	_impact_tween.tween_property(camera, "v_offset", 0.0, 0.105).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+
 func _on_hud_action(action: String) -> void:
 	if get_tree().paused or _ground_loading_coordinator.is_active():
 		return
 	match action:
+		"kick_left": player.request_attack("kick", "left")
+		"kick_right": player.request_attack("kick", "right")
 		"punch_left": player.request_attack("punch", "left")
 		"punch_right": player.request_attack("punch", "right")
 		"magic_left": player.cast_spell_slot(0)
