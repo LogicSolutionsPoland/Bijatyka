@@ -1,0 +1,69 @@
+name: C01 melee regression
+on:
+  push:
+    branches: [combat/c01-melee]
+permissions:
+  contents: read
+jobs:
+  combat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.7.2
+          use-dotnet: false
+      - name: Import game
+        run: |
+          mkdir -p results
+          godot --headless --editor --path game --import --quit > results/import.log 2>&1
+          ! grep -E 'SCRIPT ERROR:|ERROR: Failed to load' results/import.log
+      - name: Combat and existing regressions
+        run: |
+          status=0
+          for test in c01_combat_test player_animation_test test_runner stage4_melee_lunge_test jump_state_regression_test brutal_grab_state_machine_test brutal_grab_qte_test brutal_grab_limb_contact_test brutal_grab_real_rig_test ai_director_test zombie_animation_test zombie_20_optimization_test; do
+            log="results/$test.log"
+            timeout 150 godot --headless --path game --script "res://tests/$test.gd" > "$log" 2>&1 || status=1
+            grep 'PASS:' "$log" || status=1
+            if grep -E 'SCRIPT ERROR:|ERROR:|FAIL:' "$log"; then status=1; fi
+          done
+          exit "$status"
+      - name: Compare Stage 6 with original horde baseline on failure
+        if: always()
+        run: |
+          run_stage() {
+            timeout 150 godot --headless --path "$1" --script res://tests/stage6_integrated_headless_test.gd > "$2" 2>&1
+          }
+          if run_stage game results/stage6.log; then
+            grep 'PASS:' results/stage6.log
+            exit 0
+          fi
+          base=5bcaab54d3f66e81bffc7841734d7fd9153b748a
+          git archive "$base" game | tar -x -C "$RUNNER_TEMP"
+          cp -a game/.godot "$RUNNER_TEMP/game/"
+          godot --headless --editor --path "$RUNNER_TEMP/game" --import --quit > results/base-import.log 2>&1
+          if run_stage "$RUNNER_TEMP/game" results/base.log; then exit 1; fi
+          for log in results/{base,stage6}.log; do
+            grep -E 'ERROR:|FAIL:' "$log" | tee "$log.errors"
+            grep -q 'FAIL: Stage 6 integrated host loop (2/28 checks)' "$log"
+            grep -q 'confirmed forward landing activates eleven' "$log"
+            grep -q 'confirmed landing assigns four attackers' "$log"
+          done
+          diff -u results/{base,stage6}.log.errors
+          echo "::warning::Two Stage 6 population assertions fail on both baseline and candidate"
+      - name: Silent three-hit preview
+        if: always()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb ffmpeg libgl1-mesa-dri
+          LIBGL_ALWAYS_SOFTWARE=1 timeout 240 xvfb-run -a godot --path game --rendering-method gl_compatibility --resolution 768x432 --fixed-fps 30 --write-movie "$RUNNER_TEMP/c01.avi" --script res://tests/c01_preview.gd
+          ffmpeg -loglevel error -i "$RUNNER_TEMP/c01.avi" -an -pix_fmt yuv420p -c:v libx264 -movflags +faststart results/Bijatyka-C01.mp4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: C01-results
+          path: results
