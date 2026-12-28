@@ -346,11 +346,11 @@ func _set_rooftop_render_profile(on_roof: bool) -> void:
 	if flashlight_visibility_enabled:
 		# A warm side light picks out shoulders and faces against cool shadow.
 		# The existing key and ambient fill require no additional light passes.
-		_environment.ambient_light_color = Color(0.80, 0.85, 0.93) if on_roof else Color(0.62, 0.72, 0.84)
-		_environment.ambient_light_energy = 0.72 if on_roof else 0.52
-		_key_light.light_color = Color(1.0, 0.82, 0.65) if on_roof else Color(1.0, 0.89, 0.76)
-		_key_light.light_energy = 1.08 if on_roof else 1.12
-		_key_light.rotation_degrees = Vector3(-27.0, -148.0, 0.0) if on_roof else Vector3(-39.0, -34.0, 0.0)
+		_environment.ambient_light_color = Color(0.71, 0.80, 0.94) if on_roof else Color(0.52, 0.68, 0.82)
+		_environment.ambient_light_energy = 0.66 if on_roof else 0.46
+		_key_light.light_color = Color(1.0, 0.77, 0.57) if on_roof else Color(1.0, 0.82, 0.66)
+		_key_light.light_energy = 1.24 if on_roof else 1.32
+		_key_light.rotation_degrees = Vector3(-27.0, -148.0, 0.0) if on_roof else Vector3(-29.0, -54.0, 0.0)
 	_sync_pencil_style()
 
 
@@ -408,7 +408,7 @@ func _build_arena() -> void:
 
 	var concrete := _material(Color(0.24, 0.255, 0.27), 0.93)
 	var dark_concrete := _material(Color(0.075, 0.085, 0.10), 0.98)
-	var rust := _material(Color(0.29, 0.15, 0.10), 0.88)
+	var rust := _material(Color(0.32, 0.18, 0.12), 0.54, 0.82)
 	var hazard := _material(Color(0.78, 0.32, 0.10), 0.74)
 	var glass := _material(Color(0.035, 0.065, 0.078), 0.26, 0.55)
 
@@ -633,7 +633,7 @@ func _add_quarantine_lamp(at: Vector3, tint: Color) -> void:
 	pole_mesh.size = Vector3(0.16, 3.2, 0.16)
 	pole.mesh = pole_mesh
 	pole.position.y = -1.55
-	pole.material_override = _material(Color(0.12, 0.13, 0.15), 0.62)
+	pole.material_override = _material(Color(0.18, 0.20, 0.22), 0.48, 0.76)
 	lamp.add_child(pole)
 	var bulb := MeshInstance3D.new()
 	var bulb_mesh := SphereMesh.new()

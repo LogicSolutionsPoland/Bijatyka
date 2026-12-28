@@ -195,13 +195,16 @@ func _styled_base(source: Material) -> ShaderMaterial:
 
 	var styled := PENCIL.from_material(base)
 	styled.set_meta(OPAQUE_META, true)
+	if is_double_sided:
+		styled.set_shader_parameter(&"surface_roughness", base.roughness)
+		styled.set_shader_parameter(&"surface_metallic", base.metallic)
 	# The supplied material draws its lines from the directional key light.
 	# A small wash preserves the detailed source textures as the graphite reads.
 	styled.set_shader_parameter(&"wash", 0.06)
 	styled.set_shader_parameter(&"blotch", 0.06)
-	styled.set_shader_parameter(&"shadow_color", Color(0.49, 0.53, 0.59))
+	styled.set_shader_parameter(&"shadow_color", Color(0.36, 0.43, 0.53))
 	styled.set_shader_parameter(&"graphite_color", Color(0.10, 0.10, 0.13))
-	styled.set_shader_parameter(&"graphite_strength", 0.70)
+	styled.set_shader_parameter(&"graphite_strength", 0.42)
 	styled.set_shader_parameter(&"hatch_space", 0)
 	styled.set_shader_parameter(&"hatch_spacing", 9.0)
 	styled.set_shader_parameter(&"crosshatch", 0.44)
