@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - uses: chickensoft-games/setup-godot@v2
         with:
@@ -24,7 +24,7 @@ jobs:
         run: |
           set -eo pipefail
           mkdir results
-          godot --version
+          godot --version | tee results/version.log
           for label in before after; do
             ref=5bcaab54d3f66e81bffc7841734d7fd9153b748a
             if [ "$label" = after ]; then ref=b16ffd4255cd1a500d1f564c5c1444cf19614709; fi
