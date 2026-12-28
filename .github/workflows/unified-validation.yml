@@ -1,0 +1,153 @@
+name: Unified Godot and Android regression
+on:
+  push:
+    branches: [validation/bijatyka-unified-20261228]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [headless, compatibility, android]
+    env:
+      CANDIDATE: 97fd7f71638aebafc877398e5172f6f7bece4f85
+      BASE: 5bcaab54d3f66e81bffc7841734d7fd9153b748a
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.7.2
+          use-dotnet: false
+          include-templates: ${{ matrix.mode == 'android' }}
+      - name: Verify ancestry, assets and tested tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = 4e551d69945cb5e94d54a6261ad06f0f2e7c2d96
+          for sha in "$BASE" 0259df400472bc7cc9feee3b5d710e6d6082f69c b16ffd4255cd1a500d1f564c5c1444cf19614709 a53d3732e698ca7a5e09ea9b272c22dffdc0fbf2; do
+            git merge-base --is-ancestor "$sha" HEAD
+          done
+          git diff --exit-code "$BASE" HEAD -- game/assets game/export_presets.cfg game/project.godot game/scenes
+          git diff --exit-code 0259df4 HEAD -- README.md
+          sudo install -d -o "$USER" /temp
+          mkdir -p /temp/candidate /temp/logs /temp/captures
+          git archive HEAD game | tar -xf - -C /temp/candidate
+          godot --version
+          echo "TESTED_SHA=$CANDIDATE"
+          timeout 300 godot --headless --editor --path /temp/candidate/game --import --quit > /temp/logs/import.log 2>&1
+          grep -E 'ERROR:|Parse Error:' /temp/logs/import.log || true
+          if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR: Failed to load' /temp/logs/import.log; then exit 1; fi
+      - name: Test gameplay, controls, combat, AI, materials, scene transitions and pixels
+        if: matrix.mode != 'android'
+        run: |
+          set -euo pipefail
+          export LIBGL_ALWAYS_SOFTWARE=1
+          if [[ "$MODE" == compatibility ]]; then
+            command -v xvfb-run || { sudo apt-get update -qq && sudo apt-get install -y xvfb xauth; }
+            cases=(flashlight_beam_volume_test flashlight_volume_test)
+            for file in game/tests/*_probe.gd; do cases+=("$(basename "$file" .gd)"); done
+          else
+            cases=(test_runner)
+            for file in game/tests/*_test.gd; do
+              case "$file" in */flashlight_beam_volume_test.gd|*/flashlight_volume_test.gd) continue;; esac
+              cases+=("$(basename "$file" .gd)")
+            done
+            cases+=(runtime_creation_benchmark scene_visibility_benchmark horde_scenario_benchmark smoke)
+          fi
+          run_case() {
+            local revision=$1 test=$2 log="/temp/logs/$1-$2.log" marker='PASS:' rc=0
+            local args=(godot --headless)
+            if [[ "$MODE" == compatibility ]]; then
+              args=(xvfb-run -a godot --audio-driver Dummy --rendering-driver opengl3)
+            fi
+            args+=(--path "/temp/$revision/game")
+            if [[ "$test" == smoke ]]; then
+              args+=(--fixed-fps 60 --quit-after 600)
+              marker='Godot Engine'
+            else
+              args+=(--script "res://tests/$test.gd")
+            fi
+            case "$test" in
+              scene_visibility_benchmark) marker='VISIBILITY_CPU_SAMPLE';;
+              environment_render_probe) marker='RENDERED_DESKTOP_ENVIRONMENT_SAMPLE';;
+            esac
+            export BIJATYKA_CAPTURE_DIR="/temp/captures/$revision-$test"
+            mkdir -p "$BIJATYKA_CAPTURE_DIR"
+            timeout 360 "${args[@]}" > "$log" 2>&1 || rc=$?
+            echo "RESULT $revision $test exit=$rc"
+            grep -E 'PASS:|FAIL:|ERROR:|VISIBILITY_CPU_SAMPLE|RENDERED_DESKTOP_ENVIRONMENT_SAMPLE' "$log" || true
+            grep -E '^(ERROR:|SCRIPT ERROR:|FAIL:)' "$log" > "$log.errors" || true
+            [[ $rc == 0 && ! -s "$log.errors" ]] && grep -q "$marker" "$log"
+          }
+          passed=0
+          matched=0
+          failed=0
+          for test in "${cases[@]}"; do
+            if run_case candidate "$test"; then
+              echo "PASS_UNIFIED $test"
+              passed=$((passed + 1))
+              continue
+            fi
+            if [[ ! -d /temp/base ]]; then
+              mkdir -p /temp/base
+              git archive "$BASE" game | tar -xf - -C /temp/base
+              timeout 300 godot --headless --editor --path /temp/base/game --import --quit > /temp/logs/base-import.log 2>&1
+              if grep -E 'SCRIPT ERROR:|Parse Error:|ERROR: Failed to load' /temp/logs/base-import.log; then exit 1; fi
+            fi
+            if ! run_case base "$test" && [[ -s "/temp/logs/candidate-$test.log.errors" ]] && diff -u "/temp/logs/base-$test.log.errors" "/temp/logs/candidate-$test.log.errors"; then
+              echo "::warning::MATCHED_BASELINE_FAILURE $test"
+              matched=$((matched + 1))
+            else
+              echo "::error::UNRESOLVED $test"
+              failed=$((failed + 1))
+            fi
+          done
+          echo "SUMMARY $MODE passed=$passed same_failures=$matched unresolved=$failed"
+          test "$failed" -eq 0
+      - name: Export ARM64 debug build and inspect gameplay assets, ABI and signature
+        if: matrix.mode == 'android'
+        run: |
+          set -euo pipefail
+          export TMPDIR=/temp
+          cd /temp/candidate
+          apk=/temp/Bijatyka-android-arm64.apk
+          timeout 420 godot --headless --path game --export-debug "Android ARM64" "$apk" > /temp/logs/android-export.log 2>&1 || { tail -100 /temp/logs/android-export.log; exit 1; }
+          if grep -E 'SCRIPT ERROR:|ERROR:' /temp/logs/android-export.log; then exit 1; fi
+          test -s "$apk"
+          unzip -tqq "$apk"
+          python3 - <<'PY'
+          import os, re, zipfile, pathlib
+          workflow = pathlib.Path(os.environ["GITHUB_WORKSPACE"], ".github/workflows/android-arm64-export.yml").read_text()
+          required = set(re.findall(r"^\s+((?:assets|lib)/[^\s;]+)",workflow,re.M))
+          assert len(required) >= 38, len(required)
+          required.update(["assets/assets/environment/zombie_fog_0%d.webp.import" % i for i in range(1,5)])
+          required.update("assets/scripts/"+name+".gdc" for name in ("ai_director","flashlight_tip_silhouettes","player_exo_mixamo_overlay","pencil_sketch_style","brutal_grab_qte"))
+          required.add("assets/assets/characters/exo_gray/Exo_Gray_Player.glb.import")
+          with zipfile.ZipFile("/temp/Bijatyka-android-arm64.apk") as z:
+              abis = {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}
+              assert abis == {"arm64-v8a"}, abis
+              missing = [n for n in sorted(required) if n not in z.namelist() or z.getinfo(n).file_size == 0]
+              assert not missing, missing
+              print("PACKAGE_CONTENT_OK",len(required),abis)
+          PY
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
+          "$aapt" dump badging "$apk" > /temp/logs/badging.txt
+          grep -F "package: name='org.logicsolutionspoland.bijatyka'" /temp/logs/badging.txt
+          grep -Fxq 'application-debuggable' /temp/logs/badging.txt
+          "$(dirname "$aapt")/apksigner" verify --verbose "$apk"
+          stat --printf='APK_BYTES=%s\n' "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unified-${{ matrix.mode }}-logs
+          path: /temp/logs
+          if-no-files-found: warn
