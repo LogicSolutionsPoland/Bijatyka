@@ -82,6 +82,17 @@ var attack_kind := ""
 var attack_side := "right"
 var attack_phase_time := 0.0
 var attack_count := 0
+# One pending command. The first valid edge owns the slot until consumption.
+const BUFFER_SECONDS := 0.32
+const PUNCH_CANCEL_SECONDS := 0.10
+const MAX_CHAIN := 3
+# Ring variant indices. Airborne clips retain priority.
+const FINISHERS := {"PPP": 2, "PPK": 1, "PKP": 1, "KPK": 0}
+var _sequence := ""
+var _buffer_time := 0.0
+var _hit_stop := 0.0
+var _held_animator: AnimationPlayer
+var _saved_speed := 1.0
 var _queued_attack_kind := ""
 var _queued_attack_side := ""
 var _attack_recovery_locked := false
@@ -281,7 +292,9 @@ func _physics_process(delta: float) -> void:
 		return
 	_character_action_time = maxf(0.0, _character_action_time - delta)
 	_read_desktop_input(delta)
-	_update_attack(delta)
+	# Freeze only the strike clock and its visible rig. Gravity, AI, QTE and
+	# movement keep their normal physics tick, including collision resolution.
+	_update_attack(_advance_hit_stop(delta))
 	_update_burns(delta)
 	magic_energy = minf(MAX_MAGIC, magic_energy + 5.0 * delta)
 	if movement_slow_time > 0.0:
@@ -427,20 +440,52 @@ func _start_melee_lunge() -> void:
 func request_attack(kind: String, side: String = "right") -> bool:
 	if not ATTACKS.has(kind) or side not in ["left", "right"] or rage.current_soul_condemned or _limb_grab_owner != null:
 		return false
-	if attack_phase in ["approach", "grapple", "windup", "active"]:
-		_queue_attack(kind, side)
+	if health <= 0:
+		return false
+	if attack_phase == "ready":
+		_start_attack(kind, side)
 		return true
-	if attack_phase == "recovery":
-		if _attack_recovery_locked or _exo_kick_active:
-			_queue_attack(kind, side)
-			return true
-		_finish_attack()
-	_start_attack(kind, side)
-	return true
-
-func _queue_attack(kind: String, side: String) -> void:
+	if not _queued_attack_kind.is_empty():
+		return false
 	_queued_attack_kind = kind
 	_queued_attack_side = side
+	_buffer_time = BUFFER_SECONDS
+	if _can_cancel():
+		_start_queued_attack(true)
+	return true
+
+func _can_cancel() -> bool:
+	if attack_phase != "recovery" or _attack_recovery_locked or _exo_kick_active:
+		return false
+	var recovery := float(ATTACKS[attack_kind].recovery)
+	return _sequence.length() < MAX_CHAIN and recovery - attack_phase_time <= PUNCH_CANCEL_SECONDS + MELEE_TIMER_EPSILON
+
+func _clear_buffer() -> void:
+	_queued_attack_kind = ""
+	_queued_attack_side = ""
+	_buffer_time = 0.0
+
+func _advance_hit_stop(delta: float) -> float:
+	if _hit_stop <= 0.0:
+		return delta
+	var frozen := minf(delta, _hit_stop)
+	_hit_stop -= frozen
+	if _hit_stop <= 0.0:
+		_release_hit_stop()
+	return delta - frozen
+
+func _release_hit_stop() -> void:
+	if is_instance_valid(_held_animator):
+		_held_animator.speed_scale = _saved_speed
+	_held_animator = null
+	_hit_stop = 0.0
+
+func _hold_contact() -> void:
+	_hit_stop = 0.050 if attack_kind == "kick" else 0.033
+	_held_animator = _exo_overlay._animator if _exo_kick_active else _animation_player
+	if is_instance_valid(_held_animator):
+		_saved_speed = _held_animator.speed_scale
+		_held_animator.speed_scale = 0.0
 
 func _select_chain_target() -> FoundationEnemy:
 	# Only normal zombies take part in cinematic grabs; the boss remains manual.
@@ -480,6 +525,7 @@ func _select_chain_target() -> FoundationEnemy:
 	return chosen
 
 func _start_attack(kind: String, side: String) -> void:
+	_sequence += "P" if kind == "punch" else "K"
 	attack_kind = kind
 	attack_side = side
 	_attack_recovery_locked = false
@@ -551,7 +597,10 @@ func _begin_strike() -> void:
 				var strike_key := "%s_%s" % [attack_kind, attack_side]
 				var repetition := int(_ring_attack_counts.get(strike_key, 0))
 				var airborne := velocity.y > 0.1 and not is_on_floor()
-				var variant := PLAYER_RING_REFERENCE.attack_name(attack_kind, attack_side, repetition, airborne)
+				var variant_index := int(FINISHERS.get(_sequence, repetition))
+				if _sequence == "P" or _sequence == "PP":
+					variant_index = _sequence.length() - 1
+				var variant := PLAYER_RING_REFERENCE.attack_name(attack_kind, attack_side, variant_index, airborne)
 				var ring_path := PLAYER_RING_REFERENCE.clip_path(variant)
 				if _animation_player.has_animation(ring_path):
 					_active_attack_clip = ring_path
@@ -576,24 +625,29 @@ func _play_exo_attack_visual() -> void:
 	# New inputs wait until the whole clip finishes rather than cutting it off.
 	var airborne := not is_on_floor() and velocity.y > 0.1
 	var uses_roundhouse := posmod(int(_ring_attack_counts.get("kick_" + attack_side, 1)) - 1, 3) == 1
+	if FINISHERS.has(_sequence):
+		uses_roundhouse = FINISHERS[_sequence] == 1
 	var clip := "fly_kick" if airborne else ("roundhouse" if uses_roundhouse else "mma_kick")
 	if _exo_overlay.play_strike(clip, attack_side):
 		_exo_kick_duration = _exo_overlay.strike_duration(clip)
 		_exo_kick_impact = _exo_overlay.impact_time(clip)
 		_exo_kick_active = _exo_kick_duration > _exo_kick_impact + EXO_KICK_ACTIVE_SECONDS
 
-func _start_queued_attack() -> bool:
+func _start_queued_attack(chain: bool) -> bool:
 	if _queued_attack_kind.is_empty():
 		return false
 	var next_kind := _queued_attack_kind
 	var next_side := _queued_attack_side
-	_queued_attack_kind = ""
-	_queued_attack_side = ""
+	var prefix := _sequence if chain else ""
 	_finish_attack()
+	_sequence = prefix
 	_start_attack(next_kind, next_side)
 	return true
 
 func _finish_attack() -> void:
+	_release_hit_stop()
+	_clear_buffer()
+	_sequence = ""
 	var finished := attack_kind
 	if is_instance_valid(_grabbed_target):
 		_grabbed_target.end_player_grapple(self)
@@ -618,6 +672,10 @@ func _update_attack(delta: float) -> void:
 	if attack_phase == "ready":
 		return
 	var elapsed_time := maxf(0.0, delta)
+	if not _queued_attack_kind.is_empty():
+		_buffer_time -= minf(elapsed_time, attack_phase_time)
+		if _buffer_time < -MELEE_TIMER_EPSILON:
+			_clear_buffer()
 	if attack_phase == "approach":
 		if not is_instance_valid(_engagement_target) or _engagement_target.hp <= 0:
 			_finish_attack()
@@ -634,8 +692,6 @@ func _update_attack(delta: float) -> void:
 		attack_phase_time -= elapsed_time
 		if attack_phase_time <= 0.0:
 			# A blocked hop must not hit or warp through an obstacle.
-			_queued_attack_kind = ""
-			_queued_attack_side = ""
 			_finish_attack()
 		return
 	if elapsed_time + MELEE_TIMER_EPSILON < attack_phase_time:
@@ -652,19 +708,18 @@ func _update_attack(delta: float) -> void:
 			_resolve_attack()
 			attack_phase_time = EXO_KICK_ACTIVE_SECONDS if _exo_kick_active else float(ATTACKS[attack_kind].active)
 		"active":
-			# Full-length Exo kicks cannot chain at the 0.2s punch boundary.
+			attack_phase = "recovery"
+			attack_phase_time = float(ATTACKS[attack_kind].recovery)
 			if _exo_kick_active:
-				attack_phase = "recovery"
 				attack_phase_time = maxf(0.01, _exo_kick_duration - _exo_kick_impact - EXO_KICK_ACTIVE_SECONDS)
-				_attack_recovery_locked = false
-			elif not _start_queued_attack():
-				attack_phase = "recovery"
-				attack_phase_time = float(ATTACKS[attack_kind].recovery)
-				_attack_recovery_locked = false
+			elif _can_cancel():
+				_start_queued_attack(true)
 		"recovery":
-			if not _start_queued_attack():
+			# Native kicks link only at clip end. Finishers and interrupts
+			# always pay full recovery and restart at the first strike.
+			var link := _exo_kick_active and not _attack_recovery_locked and _sequence.length() < MAX_CHAIN
+			if not _start_queued_attack(link):
 				_finish_attack()
-				return
 		_:
 			_finish_attack()
 			return
@@ -673,7 +728,9 @@ func _update_attack(delta: float) -> void:
 
 func _resolve_attack() -> void:
 	var profile: Dictionary = ATTACKS[attack_kind]
-	if _fight_animations_ready and _animation_player.current_animation == _active_attack_clip:
+	if _exo_kick_active:
+		_exo_overlay._animator.seek(_exo_kick_impact, true)
+	elif _fight_animations_ready and _animation_player.current_animation == _active_attack_clip:
 		_animation_player.seek(float(profile.windup), true)
 	var target: FoundationEnemy = null
 	if is_instance_valid(_engagement_target) and _engagement_target.hp > 0:
@@ -686,13 +743,18 @@ func _resolve_attack() -> void:
 			if get_world_3d().direct_space_state.intersect_ray(sight).is_empty():
 				target = _engagement_target
 	if target == null:
-		target = _find_target(float(profile.range), float(profile.cone))
+		target = _find_target(float(profile.range), float(profile.cone), true)
 	if target == null:
 		return
 	var direction := target.global_position - global_position
 	direction.y = 0.0
-	var dealt: int = target.receive_hit(int(profile.damage), direction.normalized())
+	# Release before recoil so the grapple tick cannot zero knockback.
+	if is_instance_valid(_grabbed_target):
+		_grabbed_target.end_player_grapple(self)
+		_grabbed_target = null
+	var dealt: int = target.receive_melee_hit(int(profile.damage), direction.normalized(), attack_kind == "kick", FINISHERS.has(_sequence))
 	if dealt > 0:
+		_hold_contact()
 		rage.record_effective_hit(float(dealt))
 		attack_connected.emit(attack_kind, target)
 		_spawn_attack_impact(target.global_position + Vector3(0.0, 1.0, 0.0), attack_kind)
@@ -974,6 +1036,11 @@ func _exit_tree() -> void:
 	cancel_limb_grab("scene_exit")
 
 func interrupt_by_zombie(slow_seconds: float = 0.7, recovery_penalty: float = 0.45) -> void:
+	_release_hit_stop()
+	_clear_buffer()
+	if _exo_kick_active:
+		_exo_overlay.stop_clip()
+		_exo_kick_active = false
 	cancel_melee_lunge()
 	if _limb_grab_owner != null:
 		return
@@ -1000,6 +1067,7 @@ func take_boss_damage(amount: int) -> void:
 	if was_alive:
 		cancel_limb_grab("player_dead" if health == 0 else "player_damaged")
 		if health == 0:
+			_finish_attack()
 			_play_character_action("Defeat", float(CHARACTER_MOTION.ACTIONS.get("Defeat", 1.25)))
 		else:
 			_play_character_action("Hit", float(CHARACTER_MOTION.ACTIONS.get("Hit", 0.34)))
@@ -1097,7 +1165,7 @@ func _update_burns(delta: float) -> void:
 		else:
 			burn.time = 1.0
 
-func _find_target(max_range: float, min_facing_dot: float) -> FoundationEnemy:
+func _find_target(max_range: float, min_facing_dot: float, melee: bool = false) -> FoundationEnemy:
 	var facing := -global_transform.basis.z
 	facing.y = 0.0
 	facing = facing.normalized()
@@ -1114,6 +1182,11 @@ func _find_target(max_range: float, min_facing_dot: float) -> FoundationEnemy:
 			continue
 		if distance > 0.1 and facing.dot(offset.normalized()) < min_facing_dot:
 			continue
+		if melee:
+			var ray := PhysicsRayQueryParameters3D.create(global_position + Vector3.UP, candidate.global_position + Vector3.UP, 1)
+			ray.exclude = [get_rid(), candidate.get_rid()]
+			if candidate.is_queued_for_deletion() or not get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+				continue
 		best_distance = distance
 		chosen = candidate
 	return chosen

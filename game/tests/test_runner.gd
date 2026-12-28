@@ -435,11 +435,23 @@ func _test_gamepad_controls() -> void:
 		_send_pad(button, false)
 		for frame in range(20):
 			player._update_attack(0.01)
-		_check(player.attack_count == attacks_before + 11, "%s starts eleven distinct melee attempts" % buttons[button])
+		_check(player.attack_count == attacks_before + 9, "%s starts nine strikes with two full finisher recoveries" % buttons[button])
 		hud._process(0.2)
 		_check(routed.size() == before + 11, "%s stops repeating on release" % buttons[button])
 		for step in range(4):
 			player._update_attack(1.0)
+
+	for button in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+		var expected := "kick_left" if button == JOY_BUTTON_LEFT_SHOULDER else "kick_right"
+		var before := routed.size()
+		_send_pad(JOY_BUTTON_BACK, true)
+		_send_pad(button, true)
+		_send_pad(JOY_BUTTON_BACK, false)
+		hud._process(0.4)
+		_check(routed.size() == before + 1 and routed.back() == expected, "modified shoulder sends one " + expected)
+		_check(player.attack_kind == "kick" and player.attack_side == expected.get_slice("_", 1), "kick reaches player")
+		_send_pad(button, false)
+		player._finish_attack()
 
 	var attacks_before_triggers := player.attack_count
 	var locked_magic_before := player.magic_energy
