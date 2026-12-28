@@ -1,0 +1,52 @@
+name: G01 Compatibility comparison
+on:
+  push:
+    branches: [validation/g01-b16ffd42]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.7.2
+          use-dotnet: false
+          include-templates: false
+      - name: Capture the same scenes and measure rendered frames
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -eo pipefail
+          mkdir results
+          godot --version
+          for label in before after; do
+            ref=5bcaab54d3f66e81bffc7841734d7fd9153b748a
+            if [ "$label" = after ]; then ref=b16ffd4255cd1a500d1f564c5c1444cf19614709; fi
+            export OUT="$PWD/results/$label"
+            mkdir "$OUT" "$label"
+            git archive "$ref" game | tar -x -C "$label"
+            godot --headless --editor --path "$label/game" --import --quit >"$OUT/import.log" 2>&1
+            timeout 240 xvfb-run -a godot --audio-driver Dummy --rendering-driver opengl3 --fixed-fps 60 --path "$label/game" --script "$PWD/g01.gd" 2>&1 | tee "$OUT/render.log"
+            test -s "$OUT/horde.png"
+            ! grep -E 'SHADER ERROR|SCRIPT ERROR|Shader compilation failed' "$OUT/render.log"
+          done
+      - name: Flashlight regression probes
+        if: always()
+        run: |
+          set -o pipefail
+          status=0
+          for test in flashlight_beam_volume_test flashlight_enemy_render_probe flashlight_render_probe; do
+            timeout 60 xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 godot --audio-driver Dummy --rendering-driver opengl3 --path after/game --script res://tests/$test.gd 2>&1 | tee "results/$test.log" || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g01-comparison
+          path: results
