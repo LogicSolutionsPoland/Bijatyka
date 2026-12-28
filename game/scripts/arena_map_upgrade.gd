@@ -19,10 +19,10 @@ func _ready() -> void:
 	_build_map()
 
 func _build_map() -> void:
-	var asphalt := _surface(Color(0.047, 0.052, 0.060), 0.97)
+	var asphalt := _surface(Color(0.078, 0.085, 0.095), 0.78)
 	var concrete := _surface(Color(0.24, 0.255, 0.27), 0.93)
 	var dark_concrete := _surface(Color(0.075, 0.085, 0.10), 0.98)
-	var rust := _surface(Color(0.29, 0.15, 0.10), 0.88)
+	var rust := _surface(Color(0.32, 0.18, 0.12), 0.54, 0.82)
 	var glass := _surface(Color(0.035, 0.065, 0.078), 0.30, 0.42)
 	var road_paint := _surface(Color(0.49, 0.22, 0.09), 0.82)
 	var amber := _glow(Color(0.95, 0.20, 0.035))

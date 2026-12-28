@@ -7,6 +7,9 @@ shader_type spatial;
 render_mode ambient_light_disabled, cull_disabled;
 
 group_uniforms surface;
+// Surface finish is independent of the graphite line roughness.
+uniform float surface_roughness = 0.8;
+uniform float surface_metallic = 0.0;
 // Base colour. Multiplies the texture.
 uniform vec4 albedo : source_color = vec4(1.0);
 // The picture of the surface, multiplied by the colour. Without one the surface is plain white.
@@ -116,9 +119,9 @@ void fragment() {
 	col *= 1.0 - blotch * 0.35 * patch_;
 	ALBEDO = col;
 	EMISSION = col * shadow_color.rgb + emission.rgb;
-	METALLIC = 0.0;
-	SPECULAR = 0.0;
-	ROUGHNESS = 1.0;
+	METALLIC = surface_metallic;
+	SPECULAR = 0.5;
+	ROUGHNESS = surface_roughness;
 }
 
 // Light's reach, cut to on or off at a one-pixel edge.
@@ -174,6 +177,13 @@ void light() {
 	vec3 energy = LIGHT_COLOR / PI;
 	float shape = mix(0.26, 1.0, max(facing, 0.0)) * reach;
 	DIFFUSE_LIGHT += energy * shape * (1.0 - solid) * (vec3(1.0) - shadow_color.rgb);
+	// Single normalized Blinn lobe for the key and flashlight. Keep the
+	// original attenuated graphite term independent of surface gloss.
+	float exponent = mix(64.0, 4.0, surface_roughness);
+	float highlight = pow(max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0), exponent);
+	vec3 reflectance = mix(vec3(0.04), ALBEDO, surface_metallic);
+	SPECULAR_LIGHT += energy * reflectance * (0.125 * exponent + 1.0)
+		* highlight * max(facing, 0.0) * ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
 		// the pencil is drawn by the sun: it pulls the colour already here towards graphite
 		vec3 base = ALBEDO * mix(vec3(1.0), shadow_color.rgb, solid);

@@ -41,7 +41,8 @@ func configure(wall_material: Material, trim_material: Material) -> void:
 func _ready() -> void:
 	_metal_material = StandardMaterial3D.new()
 	_metal_material.albedo_color = Color(0.12, 0.15, 0.18)
-	_metal_material.roughness = 0.88
+	_metal_material.roughness = 0.46
+	_metal_material.metallic = 0.78
 	_build_shaft_frame()
 	_build_roof_hatch()
 	_build_car()

@@ -207,6 +207,21 @@ func _attach_exo_gray_player_model(source_model: Node3D) -> void:
 	if model == null:
 		return
 	model.name = "ExoGrayPlayerModel"
+	# Keep imported maps and the shared GLB unchanged across scene instances.
+	var finishes: Dictionary = {}
+	for node in model.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		for surface in range(mesh.mesh.get_surface_count()):
+			var source := mesh.get_active_material(surface) as StandardMaterial3D
+			if source == null or source.resource_name not in ["Exo_MAT", "Body_MAT"]:
+				continue
+			if not finishes.has(source):
+				var finish := source.duplicate() as StandardMaterial3D
+				var armor := source.resource_name == "Exo_MAT"
+				finish.metallic = 0.64 if armor else 0.0
+				finish.roughness = 0.42 if armor else 0.65
+				finishes[source] = finish
+			mesh.set_surface_override_material(surface, finishes[source])
 	model.rotation.y = PI
 	visual_root.add_child(model)
 	var target := model.find_child("Skeleton3D", true, false) as Skeleton3D
