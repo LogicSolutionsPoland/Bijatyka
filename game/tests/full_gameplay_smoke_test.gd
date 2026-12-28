@@ -21,20 +21,20 @@ func _run() -> void:
 	root.add_child(world)
 	await process_frame
 	var torch: FlashlightVisibilityManager = world.flashlight_visibility_manager
-	var pencil: MeshInstance3D = world._pencil_screen_pass
+	var pencil := root.get_node_or_null("PencilSketchStyle")
 	var boss: FoundationEnemy = world._boss_enemy
 	var horde: HordeFarVisuals = world.horde_far_visuals
 	var director: Node = world.spawn_director
 
 	check(is_instance_valid(world.player) and world.player.global_position.y > 19.0, "player starts at rooftop")
 	check(is_instance_valid(torch) and is_instance_valid(torch.spotlight), "3D flashlight system instantiates")
-	check(is_instance_valid(pencil), "Pencil Sketch screen pass instantiates")
+	check(is_instance_valid(pencil) and pencil._character_only, "character Sketch autoload is configured")
 	check(is_instance_valid(boss) and boss.is_boss, "boss remains separate from ordinary population")
 	check(director.ordinary_population_count() == 4, "only four stored ordinary zombies on rooftop")
 	check(director.dormant_population_count() == 0, "no downstairs dormant actor entries rendered upstairs")
 	check(not horde.visible and horde.multimesh.visible_instance_count == 0, "ordinary horde invisible on rooftop")
 	check(world._rooftop_sky_active and not torch.spotlight.visible, "rooftop flashlight off")
-	check(not pencil.visible, "rooftop pencil effect off")
+	check(not (is_instance_valid(pencil) and pencil._gameplay_pencil_enabled), "rooftop pencil effect off")
 	check(not torch._composite.visible, "rooftop screen blackout mask off")
 	check(not torch.spotlight.shadow_enabled, "spotlight never allocates shadowmap")
 	check(horde.rig_budget == 7, "normal zombie animated models capped at seven")
@@ -47,7 +47,7 @@ func _run() -> void:
 	# reaches the render profile step. Test the full scene's actual instances.
 	world._set_rooftop_render_profile(false)
 	check(not world._rooftop_sky_active and torch.spotlight.visible, "ground restores 3D flashlight")
-	check(pencil.visible, "ground restores Pencil Sketch")
+	check((is_instance_valid(pencil) and pencil._gameplay_pencil_enabled), "ground restores Pencil Sketch")
 	check(torch._composite.visible, "ground restores blackout mask")
 	check(world._environment.sky == world._ground_sky, "ground uses original burning horizon sky")
 	check(not torch.spotlight.shadow_enabled, "ground flashlight remains shadow-free")
@@ -55,7 +55,7 @@ func _run() -> void:
 
 	world._set_rooftop_render_profile(true)
 	check(world._rooftop_sky_active and not torch.spotlight.visible, "return to rooftop disables beam again")
-	check(not pencil.visible and not torch._composite.visible, "return to rooftop disables pencil and mask")
+	check(not (is_instance_valid(pencil) and pencil._gameplay_pencil_enabled) and not torch._composite.visible, "return to rooftop disables pencil and mask")
 	check(world._environment.sky == world._rooftop_city_sky, "return to rooftop restores original panorama")
 	check(director.ordinary_population_count() == 4, "profile toggles never create extra zombies")
 	check(not world._ground_wave_started, "camera/graphics profile alone cannot trigger ground arrival")

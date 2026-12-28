@@ -50,6 +50,20 @@ func _run() -> void:
 		and HUD.GAMEPAD_ACTIONS.get(&"pad_jump_forward") == "jump_forward"
 		and HUD.GAMEPAD_ACTIONS.get(&"pad_escape_limb_grab") == "escape_limb_grab",
 		"A/Cross, X/Square and R3 remain routed to jump, forward jump and grab escape")
+	# Keep the opening wave outside the empty landing fixture. A sprinting
+	# actor inside 6 m consumes one of the eleven slots or blocks a birth.
+	spawns.spawn_requested.connect(func(_at: Vector3) -> void:
+		for enemy in spawns._live.values():
+			if not spawns._local_members.has(enemy.get_instance_id()):
+				enemy.set_physics_process(false)
+	)
+	var landing_counts := []
+	spawns.local_group_activated.connect(func() -> void:
+		# The director refreshes synchronously before this observer. Capture
+		# admission before a later front-arc rebalance can move actors away.
+		landing_counts.append([spawns._local_members.size(), director.attacker_role_count, director.reserve_role_count])
+		print("LANDING_COUNTS ", landing_counts)
+	)
 	spawns.activate_ground_population(20)
 	spawns.begin_local_pool_preparation()
 	director.activate()
@@ -93,15 +107,15 @@ func _run() -> void:
 	_check(jump_signals["started"].size() == 1 and jump_signals["landed"].size() == 1
 		and int(jump_signals["impact_count"]) == 0,
 		"forward jump emits one start and landing and no ordinary impact")
-	_check(spawns._initial_horde_activated and spawns._local_members.size() == 11,
+	_check(spawns._initial_horde_activated and landing_counts.size() == 1 and landing_counts[0][0] == 11,
 		"confirmed forward landing activates eleven prepared local actors once")
 	_check(spawns.ordinary_population_count() <= 20, "stage-wide ordinary population stays within twenty")
 	var local_count: int = spawns._local_members.size()
 	spawns.on_parabolic_jump_started(player.global_position, Vector3.FORWARD)
 	spawns.on_parabolic_jump_landed(player.global_position + Vector3.FORWARD * 5.0, Vector3.FORWARD)
-	_check(spawns._local_members.size() == local_count, "further landing events cannot activate the pool twice")
+	_check(spawns._local_members.size() == local_count and landing_counts.size() == 1, "further landing events cannot activate the pool twice")
 	director._refresh_formation()
-	_check(director.attacker_role_count == 4 and director.reserve_role_count == 7,
+	_check(landing_counts == [[11, 4, 7]],
 		"confirmed landing assigns four attackers and seven reserves")
 	_check(director.local_living_count <= 14 and director.attacker_role_count <= 4
 		and director.reserve_role_count <= 7 and spawns._attackers.size() <= 4,

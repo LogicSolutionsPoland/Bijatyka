@@ -179,7 +179,7 @@ func _check_exo_mixamo_clips(player: FoundationPlayer) -> void:
 		_check(foot.y - planted.y > 0.16,
 			"every repeated attack raises kick above supporting foot: " + str(hit))
 		animator.advance(overlay.strike_duration("mma_kick") - overlay.impact_time("mma_kick"))
-	# Gameplay must buffer follow-up attacks until the native kick completes.
+	# Only a fresh input may link at the end of the full native clip.
 	player._ring_attack_counts.clear()
 	_check(player.request_attack("kick", "right"), "original-duration kick starts via player input")
 	_check(player._exo_kick_active, "player kick uses full-source timeline")
@@ -188,11 +188,24 @@ func _check_exo_mixamo_clips(player: FoundationPlayer) -> void:
 	_check(first_impact > 0.5 and first_impact < first_length, "impact uses the full FBX timeline")
 	_check(player.request_attack("punch", "left"), "punch can be buffered during an ongoing kick")
 	_check(player._queued_attack_kind == "punch", "buffer does not interrupt active Exo kick")
-	player._update_attack(first_impact)
+	_check(is_equal_approx(Player.BUFFER_SECONDS, 0.32), "C01 buffer lasts 320 ms")
+	player._update_attack(Player.BUFFER_SECONDS - 0.001)
+	_check(player._queued_attack_kind == "punch" and player.attack_phase == "windup",
+		"early punch remains buffered at 319 ms")
+	player._update_attack(0.002)
+	_check(player._queued_attack_kind.is_empty() and player.attack_kind == "kick",
+		"early punch expires by 321 ms without cancelling the kick")
+	player._update_attack(first_impact - Player.BUFFER_SECONDS - 0.001)
 	_check(player.attack_phase == "active", "kick damages at original source contact time")
 	player._update_attack(Player.EXO_KICK_ACTIVE_SECONDS)
-	_check(player.attack_phase == "recovery" and player._queued_attack_kind == "punch",
-		"buffered follow-up waits past native kick contact")
+	_check(player.attack_phase == "recovery" and player._queued_attack_kind.is_empty()
+		and is_equal_approx(player.attack_phase_time, first_length - first_impact - Player.EXO_KICK_ACTIVE_SECONDS),
+		"kick retains its entire native recovery after early input expires")
+	player._update_attack(maxf(0.0, player.attack_phase_time - 0.30))
+	_check(player.request_attack("punch", "left"), "fresh punch accepted in final buffer window")
+	player._update_attack(player.attack_phase_time - 0.001)
+	_check(player.attack_kind == "kick" and player.attack_phase == "recovery"
+		and player._queued_attack_kind == "punch", "queued punch waits through the last millisecond")
 	player._update_attack(player.attack_phase_time)
 	_check(player.attack_kind == "punch" and player.attack_phase == "windup",
 		"buffered punch begins only after the full kick duration")

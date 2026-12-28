@@ -100,13 +100,14 @@ func _run() -> void:
 		if frame > 5 and game.player.is_on_floor():
 			break
 	check(game.player.is_on_floor(), "fixture player grounded before limb grab")
-	# The live 18-zombie encounter remains active during floor settlement. A
+	# The live ground encounter remains active during floor settlement. A
 	# different zombie can enter WINDUP before this *controlled* rig/contact
 	# probe, nondeterministically occupying the player's only grab slot.
 	# Isolate autonomous AI after exercising the real elevator and encounter,
 	# then cleanly finish any pre-existing grab through the public player API.
 	# The intended grab below still must pass real rig reach, attacker-slot
 	# acquisition, player reservation, and begin_limb_grab; no guard is bypassed.
+	game.ai_director.set_physics_process(false) # Keep the controlled actor out of autonomous relocation.
 	game.spawn_director.set_physics_process(false)
 	for live_value in game.spawn_director._live.values():
 		var live_enemy := live_value as FoundationEnemy
@@ -130,6 +131,13 @@ func _run() -> void:
 		"active_zombies": game.spawn_director.ordinary_population_count()
 	}))
 	# Genuine limb-grab state; existing QTE regressions cover button timing.
+	# The player teleported away from the opening wave. Stage one live actor
+	# inside the 6 m admission radius before asking the director for a role.
+	for value in game.spawn_director._live.values():
+		var candidate := value as FoundationEnemy
+		if is_instance_valid(candidate) and candidate.hp > 0 and not candidate.is_queued_for_deletion():
+			candidate.global_position = game.player.global_position + Vector3(1.55, 0.0, 0.0)
+			break
 	game.ai_director._refresh_formation()
 	var grabber: FoundationEnemy = null
 	for value in game.spawn_director._live.values():
@@ -147,6 +155,7 @@ func _run() -> void:
 		# brutal_grab_real_rig_test: real game geometry must be reachable.
 		# The earlier 1.5m rigid offset was intentionally rejected by the
 		# production visual-contact admission; do not weaken that guard.
+		grabber.state = "limb_grab_windup" # Keep this rig resident during pose synchronization.
 		grabber._set_full_animation_selected(true)
 		var enemy_rig := grabber._skeleton
 		var exo_rig: Skeleton3D = game.player._exo_retarget.target_skeleton
@@ -173,7 +182,6 @@ func _run() -> void:
 				grabber.global_position += target - shoulder + Vector3(0.0, 0.0, 0.20)
 		grabber._limb_grab_limb = "LEFT ARM"
 		grabber._limb_grab_hand = "left"
-		grabber.state = "limb_grab_windup"
 		var reachable: bool = rig_ready and game.player._grab_contact.can_reach_contact(grabber, game.player, "LEFT ARM", "left")
 		check(reachable, "real imported arm rig is within reach before contact")
 		var allowed: bool = game.spawn_director.try_acquire_attacker(grabber)
