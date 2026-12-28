@@ -82,6 +82,7 @@ void fragment() {
 
 	ALBEDO = color;
 	EMISSION = vec3(0.92, 0.19, 0.025) * embers * 0.72;
-	ROUGHNESS = mix(0.86, 0.99, soot);
-	METALLIC = 0.035;
+	AO = 1.0 - 0.45 * cracks;
+	ROUGHNESS = mix(0.73 + 0.15 * fine, 0.98, max(soot, cracks));
+	METALLIC = 0.0;
 }

@@ -478,6 +478,9 @@ func _instantiate_detailed_model() -> Node3D:
 				_infected_body_material = source.duplicate() as StandardMaterial3D
 				_infected_body_material.albedo_texture = INFECTED_ALBEDO
 				_infected_body_material.vertex_color_use_as_albedo = false
+				_infected_body_material.roughness = 0.76
+				_infected_body_material.metallic = 0.0
+				_infected_body_material.normal_scale = 0.85
 			mesh.set_surface_override_material(surface, _infected_body_material)
 	return rig
 
