@@ -26,7 +26,9 @@ func _run() -> void:
 	scene.add_child(player)
 	var camera := Camera3D.new()
 	scene.add_child(camera)
-	camera.position = Vector3(0.0, 1.0, 6.0)
+	# Preserve the projected silhouette and wall samples at 14 m camera depth.
+	# Move the camera and its fixtures together inside the player’s 10 m range.
+	camera.position = Vector3(0.0, 1.0, 11.0)
 	camera.current = true
 	var manager := Visibility.new()
 	manager.configure(player, camera, true)
@@ -45,6 +47,10 @@ func _run() -> void:
 		[Vector3(0.20, 0.44, 0), Vector3(0.22, 0.85, 0.22)],
 	]:
 		enemy.meshes.append(_box(enemy, part[0], part[1], Color(1.0, 0.03, 0.02)))
+	var offset := enemy.global_position - player.global_position
+	_check(Vector2(offset.x, offset.z).length() < Visibility.MAX_RADIUS, "target inside player range")
+	_check(manager.get_oval_weight(camera.unproject_position(enemy.meshes[0].global_position) / size) <= 0.01,
+		"torso center is outside the oval")
 	manager.track_enemy(enemy)
 	var environment_probe := _box(scene, camera.project_position(size * Vector2(0.80, 0.60), 14.0), Vector3.ONE * 0.25, Color.GREEN)
 	await physics_frame

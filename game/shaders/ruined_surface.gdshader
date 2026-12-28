@@ -82,11 +82,15 @@ void fragment() {
 	float wear = smoothstep(0.13, 0.88, broad * 0.62 + medium * 0.38);
 	vec3 color = base_color.rgb * mix(0.72, 1.16, wear);
 	color *= 0.91 + grit * 0.17;
-	float rust_stain = smoothstep(0.68, 0.91, medium) * 0.22;
+	// Reuse existing noise for oxide islands and crevice shadowing.
+	float oxide = smoothstep(0.38, 0.68, medium) * step(0.7, surface_metallic);
+	float rust_stain = max(oxide, smoothstep(0.68, 0.91, medium) * 0.22);
 	color = mix(color, color * vec3(1.18, 0.70, 0.48), rust_stain);
 	color = mix(color, base_color.rgb * 0.31, clamp(cracks, 0.0, 1.0) * 0.62);
 
+	float cavity = max(cracks, (1.0 - wear) * (1.0 - grit));
 	ALBEDO = color;
-	ROUGHNESS = clamp(surface_roughness + (medium - 0.5) * 0.18, 0.58, 1.0);
-	METALLIC = surface_metallic;
+	AO = 1.0 - 0.46 * cavity;
+	ROUGHNESS = clamp(surface_roughness + (grit - 0.5) * 0.16 + 0.32 * oxide + 0.12 * cavity, 0.32, 1.0);
+	METALLIC = surface_metallic * (1.0 - oxide);
 }

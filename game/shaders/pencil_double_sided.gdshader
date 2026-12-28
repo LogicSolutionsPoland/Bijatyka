@@ -7,10 +7,17 @@ shader_type spatial;
 render_mode ambient_light_disabled, cull_disabled;
 
 group_uniforms surface;
+// Surface finish is independent of the graphite line roughness.
+uniform float surface_roughness = 0.8;
+uniform float surface_metallic = 0.0;
 // Base colour. Multiplies the texture.
 uniform vec4 albedo : source_color = vec4(1.0);
 // The picture of the surface, multiplied by the colour. Without one the surface is plain white.
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap, repeat_enable, hint_default_white;
+// Preserve the creases in armour, cloth and faces when graphite is enabled.
+uniform bool use_normal_texture = false;
+uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform float normal_depth = 1.0;
 // How many times the picture repeats over the surface, across and down.
 uniform vec2 uv_scale = vec2(1.0);
 // Slides the picture over the surface, as a share of its size.
@@ -98,6 +105,10 @@ float rim_amount(vec3 normal, vec3 view) {
 
 void fragment() {
 	vec4 c = albedo * texture(albedo_texture, UV);
+	if (use_normal_texture) {
+		NORMAL_MAP = texture(normal_texture, UV).rgb;
+		NORMAL_MAP_DEPTH = normal_depth;
+	}
 	if (use_vertex_color) {
 		c *= COLOR;
 	}
@@ -108,9 +119,9 @@ void fragment() {
 	col *= 1.0 - blotch * 0.35 * patch_;
 	ALBEDO = col;
 	EMISSION = col * shadow_color.rgb + emission.rgb;
-	METALLIC = 0.0;
-	SPECULAR = 0.0;
-	ROUGHNESS = 1.0;
+	METALLIC = surface_metallic;
+	SPECULAR = 0.5;
+	ROUGHNESS = surface_roughness;
 }
 
 // Light's reach, cut to on or off at a one-pixel edge.
@@ -126,9 +137,9 @@ vec2 rotate(vec2 p, float degrees) {
 }
 
 // 2D coordinates to lay the lines on: the screen, or the plane of the surface the point lies on.
-vec2 hatch_coords(vec2 frag, vec3 wp, vec3 wn) {
+vec2 hatch_coords(vec2 frag, vec3 wp, vec3 wn, float screen_height) {
 	if (hatch_space == 0) {
-		return frag / hatch_spacing;
+		return frag / max(2.0, hatch_spacing * screen_height / 720.0);
 	}
 	vec3 a = abs(wn);
 	vec2 plane = a.y >= a.x && a.y >= a.z ? wp.xz : (a.x >= a.z ? wp.zy : wp.xy);
@@ -161,10 +172,18 @@ void light() {
 	float facing = dot(NORMAL, LIGHT);
 	float shade = clamp((light_threshold - facing) / shade_reach, 0.0, 1.0);
 	shade = max(shade, 1.0 - reach);
-	float ink = hatching(hatch_coords(FRAGCOORD.xy, world_pos, world_normal), shade) * graphite_strength;
+	float ink = hatching(hatch_coords(FRAGCOORD.xy, world_pos, world_normal, VIEWPORT_SIZE.y), shade) * graphite_strength;
 	float solid = step(0.999, shade);
 	vec3 energy = LIGHT_COLOR / PI;
-	DIFFUSE_LIGHT += energy * (1.0 - solid) * (vec3(1.0) - shadow_color.rgb);
+	float shape = mix(0.26, 1.0, max(facing, 0.0)) * reach;
+	DIFFUSE_LIGHT += energy * shape * (1.0 - solid) * (vec3(1.0) - shadow_color.rgb);
+	// Single normalized Blinn lobe for the key and flashlight. Keep the
+	// original attenuated graphite term independent of surface gloss.
+	float exponent = mix(64.0, 4.0, surface_roughness);
+	float highlight = pow(max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0), exponent);
+	vec3 reflectance = mix(vec3(0.04), ALBEDO, surface_metallic);
+	SPECULAR_LIGHT += energy * reflectance * (0.125 * exponent + 1.0)
+		* highlight * max(facing, 0.0) * ATTENUATION;
 	if (LIGHT_IS_DIRECTIONAL) {
 		// the pencil is drawn by the sun: it pulls the colour already here towards graphite
 		vec3 base = ALBEDO * mix(vec3(1.0), shadow_color.rgb, solid);

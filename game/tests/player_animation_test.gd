@@ -45,8 +45,10 @@ func _run() -> void:
 	_check_airborne_strikes(player)
 
 	_check_locomotion_does_not_restart(animator, player)
-	for action in ["jump", "dash", "attack_punch", "attack_kick", "pad_jump", "pad_dash", "pad_punch_left", "pad_blast", "pad_kick_left", "pad_kick_right"]:
-		_check(InputMap.has_action(action), "existing input action remains present: %s" % action)
+	for action in ["jump", "jump_forward", "escape_limb_grab", "attack_punch", "quick_cast_spell", "pad_jump", "pad_jump_forward", "pad_escape_limb_grab", "pad_punch_left", "pad_blast", "pad_magic_left", "pad_magic_right"]:
+		_check(InputMap.has_action(action), "combat input action remains present: %s" % action)
+	_check(not InputMap.has_action("attack_kick") and not InputMap.has_action("pad_kick_left") and not InputMap.has_action("pad_kick_right"), "broken player kick animation is unreachable through input actions")
+	_check(not InputMap.has_action("dash") and not InputMap.has_action("pad_dash"), "former Dash inputs have been replaced by forward Jump")
 
 	_finish(player, null)
 
@@ -200,6 +202,10 @@ func _check_repeated_strikes(player: FoundationPlayer, kind: String, side: Strin
 	var count_before := player.attack_count
 	var observed: Dictionary = {}
 	for strike in range(5):
+		if strike == 3:
+			_check(player.attack_phase == "recovery" and not player._can_cancel(), "third punch locks recovery")
+			animator.advance(player.attack_phase_time)
+			player._update_attack(player.attack_phase_time)
 		_check(player.request_attack(kind, side), "%s %s repeat %d starts" % [side, kind, strike])
 		observed[String(animator.current_animation)] = true
 		_check(is_zero_approx(animator.current_animation_position), "%s %s repeat %d restarts its windup" % [side, kind, strike])
@@ -207,7 +213,7 @@ func _check_repeated_strikes(player: FoundationPlayer, kind: String, side: Strin
 		player._update_attack(float(Player.ATTACKS[kind].windup))
 		animator.advance(float(Player.ATTACKS[kind].active))
 		player._update_attack(float(Player.ATTACKS[kind].active))
-	_check(player.attack_count == count_before + 5, "%s %s retains five sequential strikes at the fast cadence" % [side, kind])
+	_check(player.attack_count == count_before + 5, "%s %s performs five strikes across two chains" % [side, kind])
 	_check(observed.size() == 3, "%s %s cycles distinct ring variants" % [side, kind])
 	player._finish_attack()
 	# Buffered repeats also need a new animation, even without a ready frame.
